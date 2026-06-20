@@ -1,0 +1,50 @@
+# -------------------------------
+# Docker Compose — Bangkok POS
+# SoloCorp OS 2.0 | Track B (Strangler Fig)
+# -------------------------------
+# MySQL 8.0 for greenfield POS database
+# -------------------------------
+
+version: "3.8"
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: bangkok-pos-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-bangkok_root_2024}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-bangkok_pos}
+      MYSQL_USER: ${MYSQL_USER:-bangkok}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-bangkok_dev_2024}
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-authentication-plugin=mysql_native_password
+
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin
+    container_name: bangkok-pos-pma
+    restart: unless-stopped
+    environment:
+      PMA_HOST: mysql
+      PMA_PORT: 3306
+      UPLOAD_LIMIT: 64M
+    ports:
+      - "${PMA_PORT:-8080}:80"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql_data:

@@ -1,0 +1,571 @@
+// ============================================================
+// Bangkok POS — Prisma Schema v1.0
+// Stack: Next.js 15 + tRPC 11 + NextAuth 5 + MySQL
+// Architecture: SoloCorp OS 2.0 (Track B — Strangler Fig)
+// ============================================================
+
+generator client {
+    provider = "prisma-client-js"
+    output   = "../generated/prisma"
+}
+
+datasource db {
+    provider = "mysql"
+    url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// AUTH — NextAuth v5 (Required)
+// ============================================================
+
+model Account {
+    id                       String  @id @default(cuid())
+    userId                   String
+    type                     String
+    provider                 String
+    providerAccountId        String
+    refresh_token            String? @db.Text
+    access_token             String?
+    expires_at               Int?
+    token_type               String?
+    scope                    String?
+    id_token                 String? @db.Text
+    session_state            String?
+    refresh_token_expires_in Int?
+    user                     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    @@unique([provider, providerAccountId])
+    @@index([userId])
+}
+
+model Session {
+    id           String   @id @default(cuid())
+    sessionToken String   @unique
+    userId       String
+    expires      DateTime
+    user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+    @@index([userId])
+}
+
+model User {
+    id            String    @id @default(cuid())
+    name          String?
+    email         String?   @unique
+    emailVerified DateTime?
+    image         String?
+    username      String?   @unique // สำหรับ internal login
+    password      String?            // hashed password (credentials provider)
+    phone         String?   @db.VarChar(20)
+    role          UserRole  @default(STAFF)
+    isActive      Boolean   @default(true)
+    branchId      Int?               // สาขาที่สังกัด
+
+    // Relations
+    branch            Branch?          @relation(fields: [branchId], references: [id])
+    accounts          Account[]
+    sessions          Session[]
+    posts             Post[]
+    createdPurchaseOrders PurchaseOrder[] @relation("POCreatedBy")
+    cancelledPurchaseOrders PurchaseOrder[] @relation("POCancelledBy")
+    createdSaleLots   SaleLot[]        @relation("SaleLotCreatedBy")
+    updatedSaleLots   SaleLot[]        @relation("SaleLotUpdatedBy")
+    createdStockTransfers   StockTransfer[]  @relation("STCreatedBy")
+    confirmedStockTransfers StockTransfer[]  @relation("STConfirmedBy")
+    createdExpenses    BusinessExpense[]
+    createdLoginAttempts LoginAttempt[]
+
+    @@index([branchId])
+    @@index([email])
+    @@index([role])
+    @@map("users")
+}
+
+model VerificationToken {
+    identifier String
+    token      String   @unique
+    expires    DateTime
+
+    @@unique([identifier, token])
+}
+
+enum UserRole {
+    ADMIN
+    MANAGER
+    STAFF
+    VIEWER
+}
+
+// ============================================================
+// MASTER DATA
+// ============================================================
+
+model Branch {
+    id         Int       @id @default(autoincrement())
+    code       String    @unique @db.VarChar(10)   // เช่น BKK, RAY, CHN
+    name       String    @db.VarChar(100)
+    address    String?   @db.Text
+    phone      String?   @db.VarChar(20)
+    isActive   Boolean   @default(true)
+    costMethod CostMethod @default(FIFO)           // FIFO หรือ Weighted Average
+    purchaseType String? @db.VarChar(50)            // รูปแบบการรับซื้อ
+    createdAt  DateTime  @default(now())
+    updatedAt  DateTime  @updatedAt
+
+    // Relations
+    users               User[]
+    sellers             Seller[]
+    purchaseOrders      PurchaseOrder[]
+    saleLots            SaleLot[]
+    stockTransfersFrom  StockTransfer[] @relation("STFromBranch")
+    stockTransfersTo    StockTransfer[] @relation("STToBranch")
+    businessExpenses    BusinessExpense[]
+    products            Product[]
+    categories          Category[]
+
+    @@index([code])
+    @@index([isActive])
+    @@map("branches")
+}
+
+enum CostMethod {
+    FIFO
+    WEIGHTED
+}
+
+model Category {
+    id            Int       @id @default(autoincrement())
+    name          String    @db.VarChar(100)        // เช่น พลาสติก, กระดาษ, เหล็ก
+    branchId      Int?                               // null = global category
+    description   String?   @db.VarChar(255)
+    defaultUnit   String?   @db.VarChar(20)          // เช่น กก., ชิ้น
+    sortOrder     Int       @default(0)
+    isActive      Boolean   @default(true)
+    alertThreshold Decimal?  @db.Decimal(12, 3)       // เตือนสต็อกต่ำ (กก.)
+    requiresPreciousReceipt Boolean @default(false)   // ใบรับซื้อโลหะมีค่า
+    stockKg       Decimal?  @db.Decimal(12, 3)        // สต็อกคงเหลือ (กก.)
+    createdAt     DateTime  @default(now())
+    updatedAt     DateTime  @updatedAt
+
+    // Relations
+    branch                Branch?              @relation(fields: [branchId], references: [id])
+    catalogItems          CatalogItem[]
+    purchaseOrderItems    PurchaseOrderItem[]
+    saleLotItems          SaleLotItem[]
+    products              Product[]
+    stockTransfers        StockTransfer[]
+
+    @@unique([name, branchId])
+    @@index([branchId])
+    @@index([isActive])
+    @@index([name])
+    @@map("categories")
+}
+
+model CatalogItem {
+    id           Int       @id @default(autoincrement())
+    code         String    @unique @db.VarChar(30)  // รหัสสินค้า
+    name         String    @db.VarChar(200)          // ชื่อสินค้า
+    categoryId   Int
+    defaultPrice Decimal?  @db.Decimal(12, 2)        // ราคาเริ่มต้น
+    defaultUnit  String?   @db.VarChar(20)
+    tierPrices   Json?                                // [{label: "บิล1", price: 10}, ...]
+    isActive     Boolean   @default(true)
+    sortOrder    Int       @default(0)
+    createdAt    DateTime  @default(now())
+    updatedAt    DateTime  @updatedAt
+
+    // Relations
+    category           Category             @relation(fields: [categoryId], references: [id])
+    purchaseOrderItems PurchaseOrderItem[]
+    saleLotItems       SaleLotItem[]
+
+    @@index([categoryId])
+    @@index([code])
+    @@index([isActive])
+    @@index([name])
+    @@map("purchase_item_catalog")
+}
+
+model Seller {
+    id              Int       @id @default(autoincrement())
+    fullName        String    @db.VarChar(100)
+    idCard          String?   @db.VarChar(20)    // เลขบัตรประชาชน
+    phone           String?   @db.VarChar(20)
+    address         String?   @db.Text
+    vehiclePlate    String?   @db.VarChar(20)    // ทะเบียนรถ
+    branchId        Int
+    isBlacklisted   Boolean   @default(false)
+    blacklistReason String?   @db.VarChar(255)
+    blacklistedAt   DateTime?
+    notes           String?   @db.Text
+    createdAt       DateTime  @default(now())
+    updatedAt       DateTime  @updatedAt
+
+    // Relations
+    branch          Branch            @relation(fields: [branchId], references: [id])
+    purchaseOrders  PurchaseOrder[]
+
+    @@index([branchId])
+    @@index([fullName])
+    @@index([idCard])
+    @@index([phone])
+    @@index([isBlacklisted])
+    @@map("sellers")
+}
+
+// ============================================================
+// PURCHASE FLOW (รับซื้อ)
+// ============================================================
+
+model PurchaseOrder {
+    id            Int           @id @default(autoincrement())
+    referenceNo   String        @unique @db.VarChar(30)  // PO-B{BRANCH_ID}-YYYYMMDD-NNN
+    branchId      Int
+    sellerId      Int
+    userId        String                                 // ผู้บันทึก (FK -> User.id = cuid string)
+    totalAmount   Decimal       @db.Decimal(12, 2)       // ยอดรวม
+    paymentMethod String?       @db.VarChar(30)          // เช่น เงินสด, โอน
+    notes         String?       @db.Text
+    status        PurchaseOrderStatus @default(DRAFT)
+    cancelledAt   DateTime?
+    cancelledBy   String?
+    cancelReason  String?       @db.VarChar(255)
+    createdAt     DateTime      @default(now())
+    updatedAt     DateTime      @updatedAt
+
+    // Relations
+    branch          Branch              @relation(fields: [branchId], references: [id])
+    seller          Seller              @relation(fields: [sellerId], references: [id])
+    user            User                @relation("POCreatedBy", fields: [userId], references: [id])
+    cancelledByUser User?               @relation("POCancelledBy", fields: [cancelledBy], references: [id])
+    items           PurchaseOrderItem[]
+    photos          PurchaseOrderPhoto[]
+
+    @@index([branchId])
+    @@index([sellerId])
+    @@index([status])
+    @@index([userId])
+    @@index([createdAt])
+    @@index([branchId, status, createdAt])
+    @@map("purchase_orders")
+}
+
+enum PurchaseOrderStatus {
+    DRAFT
+    CONFIRMED
+    CANCELLED
+}
+
+model PurchaseOrderItem {
+    id              Int       @id @default(autoincrement())
+    purchaseOrderId Int
+    catalogId       Int?                                // null ถ้าเป็นรายการ free-text
+    categoryId      Int
+    description     String?   @db.VarChar(255)
+    quantity        Decimal   @db.Decimal(12, 3)        // น้ำหนักรวม (กก.)
+    weightDeduction Decimal   @db.Decimal(12, 3) @default(0)  // น้ำหนักหัก (กก.)
+    netQuantity     Decimal?  @db.Decimal(12, 3)        // quantity - weight_deduction (generated)
+    unitPrice       Decimal   @db.Decimal(12, 2)        // ราคาต่อหน่วย
+    totalPrice      Decimal   @db.Decimal(12, 2)        // net_qty * unit_price
+    priceTier       Int?                                // 1, 2, 3 (บิลที่เลือก)
+    consumedQty     Decimal   @db.Decimal(12, 3) @default(0)  // FIFO: น้ำหนักที่ถูกตัดแล้ว
+    conditionId     Int?                                // deprecated — ไว้ดูประวัติ
+    createdAt       DateTime  @default(now())
+    updatedAt       DateTime  @updatedAt
+
+    // Relations
+    purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+    catalog         CatalogItem?  @relation(fields: [catalogId], references: [id])
+    category        Category      @relation(fields: [categoryId], references: [id])
+
+    @@index([purchaseOrderId])
+    @@index([catalogId])
+    @@index([categoryId])
+    @@index([consumedQty])
+    @@index([categoryId, consumedQty])
+    @@map("purchase_order_items")
+}
+
+model PurchaseOrderPhoto {
+    id              Int       @id @default(autoincrement())
+    purchaseOrderId Int
+    itemId          Int?                               // null = photo ระดับ PO
+    filename        String    @db.VarChar(255)
+    filepath        String    @db.VarChar(500)
+    mimeType        String?   @db.VarChar(50)
+    fileSize        Int?                               // bytes
+    uploadedAt      DateTime  @default(now())
+
+    // Relations
+    purchaseOrder   PurchaseOrder        @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+    @@index([purchaseOrderId])
+    @@index([itemId])
+    @@map("purchase_order_photos")
+}
+
+// ============================================================
+// SALE LOT FLOW (ขาย Lot)
+// ============================================================
+
+model SaleLot {
+    id              Int           @id @default(autoincrement())
+    referenceNo     String        @unique @db.VarChar(30)  // SO-{BRANCH_CODE}-YYYYMMDD-NNN
+    branchId        Int
+    buyerName       String        @db.VarChar(150)         // ชื่อผู้ซื้อ / ศูนย์
+    saleDate        DateTime      @default(now())
+    totalAmount     Decimal       @db.Decimal(12, 2)       // ยอดขายรวม
+    totalCost       Decimal?      @db.Decimal(12, 2)       // ต้นทุนรวม (FIFO)
+    profit          Decimal?      @db.Decimal(12, 2)       // GENERATED: total_amount - total_cost
+    actualRevenue   Decimal?      @db.Decimal(12, 2)       // รายรับจริง (อาจต่างจาก total_amount)
+    actualRevenueNote String?     @db.VarChar(500)
+    actualRevenueDate DateTime?
+    expenses        Json?                                  // ค่าใช้จ่าย [{label, amount}]
+    notes           String?       @db.Text
+    status          SaleLotStatus @default(DRAFT)
+    createdBy       String
+    updatedBy       String?
+    createdAt       DateTime      @default(now())
+    updatedAt       DateTime      @updatedAt
+
+    // Relations
+    branch          Branch         @relation(fields: [branchId], references: [id])
+    createdByUser   User           @relation("SaleLotCreatedBy", fields: [createdBy], references: [id])
+    updatedByUser   User?          @relation("SaleLotUpdatedBy", fields: [updatedBy], references: [id])
+    items           SaleLotItem[]
+
+    @@index([branchId])
+    @@index([status])
+    @@index([createdBy])
+    @@index([saleDate])
+    @@index([createdAt])
+    @@map("sale_lots")
+}
+
+enum SaleLotStatus {
+    DRAFT
+    CONFIRMED
+    CANCELLED
+}
+
+model SaleLotItem {
+    id          Int       @id @default(autoincrement())
+    saleLotId   Int
+    catalogId   Int?
+    itemName    String?   @db.VarChar(255)
+    categoryId  Int?
+    quantityKg  Decimal   @db.Decimal(12, 3)       // น้ำหนัก (กก.)
+    unitPrice   Decimal   @db.Decimal(12, 2)       // ราคาต่อหน่วย
+    subtotal    Decimal   @db.Decimal(12, 2)       // qty * unit_price
+    fifoCost    Decimal?  @db.Decimal(12, 2)       // ต้นทุน FIFO
+    notes       String?   @db.VarChar(255)
+    createdAt   DateTime  @default(now())
+    updatedAt   DateTime  @updatedAt
+
+    // Relations
+    saleLot     SaleLot       @relation(fields: [saleLotId], references: [id], onDelete: Cascade)
+    catalog     CatalogItem?  @relation(fields: [catalogId], references: [id])
+    category    Category?     @relation(fields: [categoryId], references: [id])
+
+    @@index([saleLotId])
+    @@index([catalogId])
+    @@index([categoryId])
+    @@map("sale_lot_items")
+}
+
+// ============================================================
+// INVENTORY — Stock Transfers & Business Expenses
+// ============================================================
+
+model StockTransfer {
+    id            Int                 @id @default(autoincrement())
+    referenceNo   String              @unique @db.VarChar(30)
+    fromBranchId  Int
+    toBranchId    Int
+    categoryId    Int
+    weightKg      Decimal             @db.Decimal(12, 3)
+    note          String?             @db.VarChar(255)
+    status        StockTransferStatus @default(PENDING)
+    createdBy     String
+    confirmedBy   String?
+    createdAt     DateTime            @default(now())
+    confirmedAt   DateTime?
+    updatedAt     DateTime            @updatedAt
+
+    // Relations
+    fromBranch    Branch              @relation("STFromBranch", fields: [fromBranchId], references: [id])
+    toBranch      Branch              @relation("STToBranch", fields: [toBranchId], references: [id])
+    category      Category            @relation(fields: [categoryId], references: [id])
+    createdByUser User                @relation("STCreatedBy", fields: [createdBy], references: [id])
+    confirmedByUser User?             @relation("STConfirmedBy", fields: [confirmedBy], references: [id])
+
+    @@index([fromBranchId])
+    @@index([toBranchId])
+    @@index([status])
+    @@index([categoryId])
+    @@map("stock_transfers")
+}
+
+enum StockTransferStatus {
+    PENDING
+    CONFIRMED
+    CANCELLED
+}
+
+model BusinessExpense {
+    id          Int       @id @default(autoincrement())
+    branchId    Int
+    expenseDate DateTime
+    category    String    @db.VarChar(50) @default("อื่นๆ")  // ค่าเช่า, ค่าไฟ, เงินเดือน
+    amount      Decimal   @db.Decimal(12, 2)
+    note        String?   @db.VarChar(255)
+    createdBy   String
+    createdAt   DateTime  @default(now())
+    updatedAt   DateTime  @updatedAt
+
+    // Relations
+    branch      Branch    @relation(fields: [branchId], references: [id])
+    createdByUser User    @relation(fields: [createdBy], references: [id])
+
+    @@index([branchId])
+    @@index([expenseDate])
+    @@index([category])
+    @@map("business_expenses")
+}
+
+// ============================================================
+// RETAIL (base-pos core — legacy tables for retail sales)
+// ============================================================
+
+model Customer {
+    id        Int       @id @default(autoincrement())
+    name      String    @db.VarChar(100)
+    phone     String?   @db.VarChar(20)
+    address   String?   @db.Text
+    createdAt DateTime  @default(now())
+    updatedAt DateTime  @updatedAt
+
+    @@index([phone])
+    @@index([name])
+    @@map("customers")
+}
+
+model Product {
+    id          Int       @id @default(autoincrement())
+    name        String    @db.VarChar(200)
+    categoryId  Int?
+    branchId    Int
+    price       Decimal?  @db.Decimal(12, 2)
+    priceTier1  Decimal?  @db.Decimal(12, 2)  // ราคาบิล 1
+    priceTier2  Decimal?  @db.Decimal(12, 2)  // ราคาบิล 2
+    priceTier3  Decimal?  @db.Decimal(12, 2)  // ราคาบิล 3
+    stock       Decimal?  @db.Decimal(12, 3)  // สต็อกคงเหลือ
+    isActive    Boolean   @default(true)
+    createdAt   DateTime  @default(now())
+    updatedAt   DateTime  @updatedAt
+
+    // Relations
+    category    Category? @relation(fields: [categoryId], references: [id])
+    branch      Branch    @relation(fields: [branchId], references: [id])
+    saleItems   SaleItem[]
+
+    @@index([branchId])
+    @@index([categoryId])
+    @@index([name])
+    @@index([isActive])
+    @@map("products")
+}
+
+model Sale {
+    id          Int       @id @default(autoincrement())
+    referenceNo String?   @unique @db.VarChar(30)
+    branchId    Int
+    customerId  Int?
+    totalAmount Decimal   @db.Decimal(12, 2)
+    paymentMethod String? @db.VarChar(30)
+    notes       String?   @db.Text
+    status      SaleStatus @default(COMPLETED)
+    userId      String?
+    createdAt   DateTime  @default(now())
+    updatedAt   DateTime  @updatedAt
+
+    // Relations
+    items SaleItem[]
+
+    @@index([branchId])
+    @@index([createdAt])
+    @@index([status])
+    @@map("sales")
+}
+
+enum SaleStatus {
+    COMPLETED
+    VOID
+    REFUNDED
+}
+
+model SaleItem {
+    id          Int       @id @default(autoincrement())
+    saleId      Int
+    productId   Int
+    quantity    Decimal   @db.Decimal(12, 3)
+    unitPrice   Decimal   @db.Decimal(12, 2)
+    subtotal    Decimal   @db.Decimal(12, 2)
+    selectedTier Int?     @default(2)  // 1, 2, 3
+    createdAt   DateTime  @default(now())
+
+    // Relations
+    sale        Sale      @relation(fields: [saleId], references: [id], onDelete: Cascade)
+    product     Product   @relation(fields: [productId], references: [id])
+
+    @@index([saleId])
+    @@index([productId])
+    @@map("sale_items")
+}
+
+// ============================================================
+// SYSTEM — Security & Monitoring
+// ============================================================
+
+model LoginAttempt {
+    id          Int       @id @default(autoincrement())
+    userId      String?
+    username    String?   @db.VarChar(100)
+    ipAddress   String?   @db.VarChar(45)
+    success     Boolean   @default(false)
+    attemptAt   DateTime  @default(now())
+
+    // Relations
+    user        User?     @relation(fields: [userId], references: [id])
+
+    @@index([userId])
+    @@index([username])
+    @@index([attemptAt])
+    @@index([ipAddress])
+    @@map("login_attempts")
+}
+
+model TokenBlocklist {
+    jti       String   @id @db.VarChar(64)
+    expiresAt DateTime
+
+    @@index([expiresAt])
+    @@map("token_blocklist")
+}
+
+// ============================================================
+// APP — Example Post (keep from T3 scaffold)
+// ============================================================
+
+model Post {
+    id        Int      @id @default(autoincrement())
+    name      String
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    createdBy   User   @relation(fields: [createdById], references: [id])
+    createdById String
+
+    @@index([name])
+}
