@@ -49,11 +49,11 @@ export default function ProductsPage() {
     setEditingId(p.id);
     setName(p.name);
     setCategoryId(p.categoryId ?? undefined);
-    setPrice(p.price ?? undefined);
-    setPriceTier1(p.priceTier1 ?? undefined);
-    setPriceTier2(p.priceTier2 ?? undefined);
-    setPriceTier3(p.priceTier3 ?? undefined);
-    setStock(p.stock ?? undefined);
+    setPrice(p.price != null ? Number(p.price) : undefined);
+    setPriceTier1(p.priceTier1 != null ? Number(p.priceTier1) : undefined);
+    setPriceTier2(p.priceTier2 != null ? Number(p.priceTier2) : undefined);
+    setPriceTier3(p.priceTier3 != null ? Number(p.priceTier3) : undefined);
+    setStock(p.stock != null ? Number(p.stock) : undefined);
     setShowForm(true);
   }
 
@@ -288,7 +288,7 @@ export default function ProductsPage() {
                     : "-"}
                 </td>
                 <td className="px-4 py-3 text-sm text-gray-700">
-                  {p.stock != null ? p.stock : "-"}
+                  {p.stock != null ? Number(p.stock) : "-"}
                 </td>
                 <td className="px-4 py-3">
                   <span

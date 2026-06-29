@@ -48,7 +48,7 @@ export default function CategoriesPage() {
     setDescription(cat.description ?? "");
     setSortOrder(cat.sortOrder);
     setDefaultUnit(cat.defaultUnit ?? "");
-    setAlertThreshold(cat.alertThreshold ?? undefined);
+    setAlertThreshold(cat.alertThreshold != null ? Number(cat.alertThreshold) : undefined);
     setRequiresPrecious(cat.requiresPreciousReceipt);
     setShowForm(true);
   }
